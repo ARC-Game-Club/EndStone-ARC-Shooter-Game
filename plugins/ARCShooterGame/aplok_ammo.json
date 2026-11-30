@@ -1,6 +1,6 @@
 {
   "_comment": "从弧光枪械1.0 BP main.js gunConfig.maxAmmo 提取；计分板为 {gunKey}Ammo",
-  "_source": "C:\\Users\\81135\\Documents\\SERVO\\MCBE\\MCBEShooterGameServer\\bedrock_server\\worlds\\ARCShooterGame\\behavior_packs\\弧光枪械1.0 BP\\scripts\\main.js",
+  "_source": "C:\\Users\\81135\\Documents\\SERVO\\MCBE\\MCBEShooterGameServer\\bedrock_server\\worlds\\ARCShooterGame\\behavior_packs\\失落枪械档案馆弧光重制版 BP\\scripts\\main.js",
   "weapons": {
     "m4": {
       "ammo_scoreboard": "m4Ammo",
@@ -129,6 +129,58 @@
     "p90": {
       "ammo_scoreboard": "p90Ammo",
       "default_ammo": 50
+    },
+    "arka": {
+      "ammo_scoreboard": "arkaAmmo",
+      "default_ammo": 30
+    },
+    "aug_a3": {
+      "ammo_scoreboard": "aug_a3Ammo",
+      "default_ammo": 30
+    },
+    "g11": {
+      "ammo_scoreboard": "g11Ammo",
+      "default_ammo": 45
+    },
+    "mpx": {
+      "ammo_scoreboard": "mpxAmmo",
+      "default_ammo": 30
+    },
+    "scorpion_evo": {
+      "ammo_scoreboard": "scorpion_evoAmmo",
+      "default_ammo": 30
+    },
+    "pp19_bizon": {
+      "ammo_scoreboard": "pp19_bizonAmmo",
+      "default_ammo": 64
+    },
+    "rpl20": {
+      "ammo_scoreboard": "rpl20Ammo",
+      "default_ammo": 75
+    },
+    "g28": {
+      "ammo_scoreboard": "g28Ammo",
+      "default_ammo": 20
+    },
+    "m24": {
+      "ammo_scoreboard": "m24Ammo",
+      "default_ammo": 5
+    },
+    "awm": {
+      "ammo_scoreboard": "awmAmmo",
+      "default_ammo": 10
+    },
+    "p320": {
+      "ammo_scoreboard": "p320Ammo",
+      "default_ammo": 17
+    },
+    "anaconda": {
+      "ammo_scoreboard": "anacondaAmmo",
+      "default_ammo": 6
+    },
+    "rsh12": {
+      "ammo_scoreboard": "rsh12Ammo",
+      "default_ammo": 5
     }
   }
 }

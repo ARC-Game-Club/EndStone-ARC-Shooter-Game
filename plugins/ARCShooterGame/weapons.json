@@ -1,5 +1,5 @@
 {
-  "_comment": "弧光枪械：type=槽位；category=分类筛选；unlock_level=军械库解锁等级。",
+  "_comment": "弧光枪械：type=槽位；category=分类筛选；unlock_level=军械库解锁等级。（2026-11-30 失落枪械档案馆 v2 新增 13 把）",
   "weapons": [
     {
       "id": "m4",
@@ -88,6 +88,39 @@
       "default_ammo": 30,
       "category": "assault_rifle",
       "unlock_level": 25
+    },
+    {
+      "id": "g11",
+      "display_name": "黑克勒-科赫 G11",
+      "item": "blazik:g11",
+      "cost": 1000,
+      "type": "primary",
+      "ammo_scoreboard": "g11Ammo",
+      "default_ammo": 45,
+      "category": "assault_rifle",
+      "unlock_level": 35
+    },
+    {
+      "id": "aug_a3",
+      "display_name": "斯太尔 AUG A3",
+      "item": "blazik:aug_a3",
+      "cost": 810,
+      "type": "primary",
+      "ammo_scoreboard": "aug_a3Ammo",
+      "default_ammo": 30,
+      "category": "assault_rifle",
+      "unlock_level": 16
+    },
+    {
+      "id": "arka",
+      "display_name": "FN Arka",
+      "item": "blazik:arka",
+      "cost": 770,
+      "type": "primary",
+      "ammo_scoreboard": "arkaAmmo",
+      "default_ammo": 30,
+      "category": "assault_rifle",
+      "unlock_level": 12
     },
     {
       "id": "spas12",
@@ -189,6 +222,17 @@
       "unlock_level": 10
     },
     {
+      "id": "g28",
+      "display_name": "黑克勒-科赫 G28",
+      "item": "blazik:g28",
+      "cost": 880,
+      "type": "primary",
+      "ammo_scoreboard": "g28Ammo",
+      "default_ammo": 20,
+      "category": "dmr",
+      "unlock_level": 22
+    },
+    {
       "id": "m249",
       "display_name": "M249",
       "item": "blazik:m249",
@@ -209,6 +253,17 @@
       "default_ammo": 75,
       "category": "lmg",
       "unlock_level": 60
+    },
+    {
+      "id": "rpl20",
+      "display_name": "RPL-20",
+      "item": "blazik:rpl20",
+      "cost": 1000,
+      "type": "primary",
+      "ammo_scoreboard": "rpl20Ammo",
+      "default_ammo": 75,
+      "category": "lmg",
+      "unlock_level": 35
     },
     {
       "id": "mrad",
@@ -242,6 +297,28 @@
       "default_ammo": 5,
       "category": "sniper",
       "unlock_level": 90
+    },
+    {
+      "id": "awm",
+      "display_name": "AWM",
+      "item": "blazik:awm",
+      "cost": 1400,
+      "type": "primary",
+      "ammo_scoreboard": "awmAmmo",
+      "default_ammo": 10,
+      "category": "sniper",
+      "unlock_level": 70
+    },
+    {
+      "id": "m24",
+      "display_name": "M24",
+      "item": "blazik:m24",
+      "cost": 1100,
+      "type": "primary",
+      "ammo_scoreboard": "m24Ammo",
+      "default_ammo": 5,
+      "category": "sniper",
+      "unlock_level": 45
     },
     {
       "id": "shield",
@@ -295,6 +372,39 @@
       "default_ammo": 18,
       "category": "pistol",
       "unlock_level": 8
+    },
+    {
+      "id": "rsh12",
+      "display_name": "RSh-12 左轮",
+      "item": "blazik:rsh12",
+      "cost": 380,
+      "type": "secondary",
+      "ammo_scoreboard": "rsh12Ammo",
+      "default_ammo": 5,
+      "category": "pistol",
+      "unlock_level": 28
+    },
+    {
+      "id": "anaconda",
+      "display_name": "柯尔特 Anaconda 左轮",
+      "item": "blazik:anaconda",
+      "cost": 350,
+      "type": "secondary",
+      "ammo_scoreboard": "anacondaAmmo",
+      "default_ammo": 6,
+      "category": "pistol",
+      "unlock_level": 18
+    },
+    {
+      "id": "p320",
+      "display_name": "SIG Sauer P320",
+      "item": "blazik:p320",
+      "cost": 320,
+      "type": "secondary",
+      "ammo_scoreboard": "p320Ammo",
+      "default_ammo": 17,
+      "category": "pistol",
+      "unlock_level": 10
     },
     {
       "id": "pp2000",
@@ -361,6 +471,39 @@
       "default_ammo": 50,
       "category": "smg",
       "unlock_level": 30
+    },
+    {
+      "id": "pp19_bizon",
+      "display_name": "PP19 野牛",
+      "item": "blazik:pp19_bizon",
+      "cost": 570,
+      "type": "primary",
+      "ammo_scoreboard": "pp19_bizonAmmo",
+      "default_ammo": 64,
+      "category": "smg",
+      "unlock_level": 26
+    },
+    {
+      "id": "scorpion_evo",
+      "display_name": "蝎子 EVO",
+      "item": "blazik:scorpion_evo",
+      "cost": 530,
+      "type": "primary",
+      "ammo_scoreboard": "scorpion_evoAmmo",
+      "default_ammo": 30,
+      "category": "smg",
+      "unlock_level": 18
+    },
+    {
+      "id": "mpx",
+      "display_name": "SIG Sauer MPX",
+      "item": "blazik:mpx",
+      "cost": 490,
+      "type": "primary",
+      "ammo_scoreboard": "mpxAmmo",
+      "default_ammo": 30,
+      "category": "smg",
+      "unlock_level": 12
     },
     {
       "id": "silencefd",
