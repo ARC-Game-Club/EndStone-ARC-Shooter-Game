@@ -5,7 +5,21 @@
 结果落 shooter.db 的 map_spawns（mode='ffa', team_id='a'），之后一直复用。
 
 采样规则：
-- **只取最大强连通域**（2026-11-19 服主改判）："两个点互相可达才算连在
+- **优先按「团队死斗复活点所在的强连通域」采样**（2026-12-01 服主口径
+  "你应该看我那个团队死斗的复活点作为他的出生点连通域选择参考"）。
+  炼狱小镇实测（导航规则 max_up=1 / max_down=10，47467 节点）：
+      团队死斗的 6 个复活点**全部**落在 scc#4（8582 节点）；
+      而"最大强连通域"是 scc#1（16735 节点）——**两片不是同一块**。
+      scc#1 是那张巨大的白色羊毛底板（y=60/61，占 25324 列），城镇建筑
+      全盖在它上面（顶面 y=72~93）；scc#4 才是城镇本体（花岗岩/安山岩/
+      圆石/珊瑚块的街道与楼层，y=60~71）。
+      旧口径采 scc#1 → 64 个出生点**全部**踩在羊毛底板上（59 白 + 5 红），
+      也就是服主说的"复活到地下（房子没内饰的那层底板）"。
+      改按 scc#4 采样 → 5 个随机种子共 320 个点，**羊毛底板 0 个**，
+      全部落在城镇本体地面（和团队死斗复活点同一批材质）。
+  锚点取不到（老缓存没有强连通数据 / 复活点吸附不上）→ 自动退回下面
+  两条规则，不会采不出点。
+- **其次取最大强连通域**（2026-11-19 服主改判）："两个点互相可达才算连在
   一起"——屋顶平台是靠**单向落差边**被弱连通算进主城区那块大分量的，但
   从那里**爬不回去**（往上只允许跳 1 格）。按弱连通采样，人就被刷到房
   顶上去了。实测炼狱小镇：
@@ -39,6 +53,8 @@ DEFAULT_BORDER = 2.0
 #: 采样口径标识（返回给插件侧写日志）
 MODE_SCC = "scc"
 MODE_WEAK = "weak"
+#: 按锚点（团队死斗复活点）所在强连通域采样
+MODE_ANCHOR = "anchor"
 
 
 def largest_component_id(component: Sequence[int]) -> Optional[int]:
@@ -77,6 +93,78 @@ def largest_scc_nodes(nav: Any) -> List[int]:
     return [i for i, c in enumerate(scc) if c == sid]
 
 
+def snap_to_node(nav: Any, pos: Sequence[float]) -> Optional[int]:
+    """坐标 → 导航节点下标。
+
+    先按 (列, 脚高) 精确匹配；脚位是半格（.5）时再试 .5 / 整格两个候选；
+    都不中就在附近几列里按 (高度差, 水平距离) 找最近的节点。
+
+    ⚠️ 排序键必须是 **(高度差, 水平距离)**——跟 navmap.snap 同一口径：
+    "同列但高 4 格"的节点会赢过"隔壁列、同高度"的节点，锚点就会被吸到
+    房顶上，选出来的域也就错了。
+    """
+    index = getattr(nav, "index", None) or {}
+    fx, fy, fz = float(pos[0]), float(pos[1]), float(pos[2])
+    bx, bz = math.floor(fx), math.floor(fz)
+    cands = [fy]
+    if fy != int(fy):
+        cands.append(float(math.floor(fy)) + 0.5)
+        cands.append(float(math.floor(fy)))
+    for cand in cands:
+        hit = index.get((bx, cand, bz))
+        if hit is not None:
+            return hit
+    by_col = getattr(nav, "by_col", None) or {}
+    best: Optional[int] = None
+    best_key = None
+    for radius in (2, 5, 8):
+        for dx in range(-radius, radius + 1):
+            for dz in range(-radius, radius + 1):
+                for i in by_col.get((bx + dx, bz + dz), ()):
+                    x, y, z = nav.nodes[i]
+                    key = (abs(y - fy), max(abs(x - bx), abs(z - bz)))
+                    if best_key is None or key < best_key:
+                        best_key, best = key, i
+        if best is not None:
+            return best
+    return None
+
+
+def pick_anchor_scc(
+    nav: Any, anchors: Optional[Sequence[Sequence[float]]]
+) -> Tuple[Optional[int], Dict[str, Any]]:
+    """按锚点（团队死斗复活点）挑一个强连通域。
+
+    返回 (scc_id, 明细)。拿不到时 scc_id 为 None，调用方退回默认口径。
+    明细里带每个锚点落在哪个域，插件侧写日志——方便核对"到底选的哪片"。
+    """
+    scc = getattr(nav, "scc", None)
+    if not scc:
+        return None, {"reason": "no_scc"}
+    total = 0
+    hits: List[int] = []
+    for anchor in anchors or ():
+        total += 1
+        node = snap_to_node(nav, anchor)
+        if node is None:
+            continue
+        hits.append(scc[node])
+    if not hits:
+        return None, {"reason": "no_anchor_hit", "anchors": total}
+    per_scc = Counter(hits)
+    sizes = Counter(scc)
+    # 锚点最多的域；并列时取节点多的那片（更可能是"主城区"）
+    best = max(per_scc.items(), key=lambda kv: (kv[1], sizes.get(kv[0], 0)))[0]
+    detail = {
+        "anchors": total,
+        "hits": len(hits),
+        "scc": best,
+        "scc_nodes": sizes.get(best, 0),
+        "per_scc": dict(per_scc),
+    }
+    return best, detail
+
+
 def _yaw_towards(fx: float, fz: float, tx: float, tz: float) -> float:
     """面向 (tx,tz) 的 Minecraft yaw（0=+Z 南，顺时针增大）。"""
     dx, dz = tx - fx, tz - fz
@@ -95,6 +183,7 @@ def compute_ffa_spawn_pool_ex(
     border: float = DEFAULT_BORDER,
     seed: Optional[int] = None,
     strict: bool = True,
+    anchors: Optional[Sequence[Sequence[float]]] = None,
 ) -> Tuple[List[Dict[str, Any]], str]:
     """采样一池互相拉开距离的出生点，返回 (出生点列表, 采样口径)。
 
@@ -104,12 +193,24 @@ def compute_ffa_spawn_pool_ex(
 
     strict=True（默认）按**最大强连通域**采样——互相可达才算一整片；
     strict=False 退回弱连通（老缓存无强连通数据时自动走这条）。
+
+    anchors 是**参考锚点**（团队死斗复活点坐标）。给了就优先采「锚点所在
+    的那片强连通域」——服主的口径："你应该看我那个团队死斗的复活点作为
+    他的出生点连通域选择参考"。锚点取不到时自动退回默认口径。
     """
     cell = max(2.0, float(min_spacing))
 
-    # —— 候选域：强连通优先，采不到就退回弱连通 ——
+    # —— 候选域：锚点域 > 最大强连通域 > 弱连通 ——
     mode = MODE_SCC
-    node_idx = largest_scc_nodes(nav) if strict else []
+    node_idx: List[int] = []
+    if anchors:
+        anchor_scc, _detail = pick_anchor_scc(nav, anchors)
+        if anchor_scc is not None:
+            node_idx = [i for i, s in enumerate(nav.scc) if s == anchor_scc]
+            mode = MODE_ANCHOR
+    if not node_idx and strict:
+        node_idx = largest_scc_nodes(nav)
+        mode = MODE_SCC
     if not node_idx:
         mode = MODE_WEAK
         node_idx = largest_component_nodes(nav)
@@ -187,10 +288,11 @@ def compute_ffa_spawn_pool(
     border: float = DEFAULT_BORDER,
     seed: Optional[int] = None,
     strict: bool = True,
+    anchors: Optional[Sequence[Sequence[float]]] = None,
 ) -> List[Dict[str, Any]]:
     """兼容旧调用：只要出生点列表（采样口径见 compute_ffa_spawn_pool_ex）。"""
     spawns, _mode = compute_ffa_spawn_pool_ex(
         nav, bounds, min_spacing=min_spacing, max_points=max_points,
-        border=border, seed=seed, strict=strict,
+        border=border, seed=seed, strict=strict, anchors=anchors,
     )
     return spawns

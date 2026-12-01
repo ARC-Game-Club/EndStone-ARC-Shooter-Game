@@ -3340,11 +3340,27 @@ class ARCShooterGamePlugin(Plugin):
             return False, f"nav_fail:{exc}"
         pool_size = self.config_store.ffa_spawn_pool_size()
         min_spacing = self.config_store.ffa_spawn_min_spacing()
+        # 采样域参考：团队死斗（tdm）的复活点 —— 服主 2026-12-01 的口径
+        # "你应该看我那个团队死斗的复活点作为他的出生点连通域选择参考"。
+        # 炼狱小镇实测：那 6 个复活点全在 scc#4（城镇本体），而"最大强
+        # 连通域" scc#1 是那张巨大的白色羊毛底板 —— 旧口径采它，64 个死
+        # 斗出生点全部踩在底板上（服主说的"复活到地下"）。
+        anchors: List[Tuple[float, float, float]] = []
+        tdm_cfg = get_mode_config(map_cfg, "tdm")
+        if tdm_cfg:
+            for _team_id, _team in (tdm_cfg.get("teams") or {}).items():
+                for _sp in (_team or {}).get("spawns") or []:
+                    try:
+                        anchors.append((float(_sp["x"]), float(_sp["y"]),
+                                        float(_sp["z"])))
+                    except (KeyError, TypeError, ValueError):
+                        continue
         spawns, spawn_mode = compute_ffa_spawn_pool_ex(
             nav,
             region_bounds(map_cfg),
             min_spacing=min_spacing,
             max_points=pool_size,
+            anchors=anchors,
         )
         if not spawns:
             return False, "no_nodes"
@@ -3354,7 +3370,7 @@ class ARCShooterGamePlugin(Plugin):
         self._safe_log(
             "info",
             f"[ARCShooterGame] 个人死斗出生点池重算 {map_id}: {count} 点"
-            f"（口径 {spawn_mode}）")
+            f"（口径 {spawn_mode}，参考锚点 {len(anchors)} 个团队死斗复活点）")
 
         def updater(entry: Dict[str, Any]) -> None:
             mode_entry = get_mode_config(entry, "ffa")
