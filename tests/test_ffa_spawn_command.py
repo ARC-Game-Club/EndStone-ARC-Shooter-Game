@@ -18,8 +18,13 @@ BDS 按 `commands["gs"]["usages"]` 建命令语法树，**gs 家族只能注册�
 这里钉住四件事：
 1. gs 的 usages 一律两段（没有"子命令 + 参数"这种三段形式）；
 2. on_command 里每个 `sub == "xxx"` 分支都必须在 gs 的 usages 里出现；
-3. 需要参数的 ffaspawn / gsreport 注册成**顶层**命令；
+3. 需要参数的 gsreport 注册成**顶层**命令；
 4. 顶层命令的占位符必须是纯 ASCII（BDS 遇到非 ASCII 直接拒绝注册整条命令）。
+
+⚠️ **ffaspawn 命令已删除**（2026-12-01）：个人死斗出生点池不再运行时自动
+生成，改由离线工具算好后写进配置——所以既没有顶层 ffaspawn，也没有
+/gs ffaspawn，更没有自动采样的代码路径。这里把"删干净了"钉死，防止
+以后又手滑加回来。
 """
 import re
 import sys
@@ -71,14 +76,18 @@ class GsUsageGrammarTests(unittest.TestCase):
         self.assertEqual(missing, [],
                          f"这些 gs 子命令没有注册进 usages，永远执行不到：{missing}")
 
-    def test_ffaspawn_is_a_top_level_command(self):
-        """ffaspawn 要带地图 id → 必须是顶层命令。"""
-        self.assertIn("ffaspawn", self.cmds)
-        usages = self.cmds["ffaspawn"]["usages"]
-        self.assertTrue(any(u.startswith("/ffaspawn ") for u in usages),
-                        "顶层 ffaspawn 必须能带地图 id 参数")
-        self.assertTrue(any("[map_id" in u for u in usages),
-                        "ffaspawn 的 usage 要声明 map_id 占位符")
+    def test_ffaspawn_command_is_gone(self):
+        """出生点池不再自动生成 → ffaspawn 命令整套都得删干净。"""
+        self.assertNotIn("ffaspawn", self.cmds,
+                         "ffaspawn 命令已删（出生点池改成离线算好写进配置）")
+        self.assertNotIn('command.name == "ffaspawn"', self.src,
+                         "on_command 里不该再有 ffaspawn 分发")
+        self.assertNotIn('sub == "ffaspawn"', self.src,
+                         "on_command 里不该再有 /gs ffaspawn 分发")
+        self.assertNotIn("_generate_ffa_spawn_pool", self.src,
+                         "运行时不该再有自动采样出生点的代码路径")
+        for usage in self.cmds["gs"]["usages"]:
+            self.assertNotIn("ffaspawn", usage)
 
     def test_gsreport_is_a_top_level_command(self):
         """report 的开关参数同样是两段以上 → 顶层命令。"""
@@ -96,9 +105,8 @@ class GsUsageGrammarTests(unittest.TestCase):
                         ph.isascii(),
                         f"{name}: 占位符 {ph!r} 含非 ASCII，整条命令会注册失败")
 
-    def test_ffaspawn_and_gsreport_are_dispatched(self):
-        """两个顶层命令都要在 on_command 里被分发。"""
-        self.assertIn('command.name == "ffaspawn"', self.src)
+    def test_gsreport_is_dispatched(self):
+        """顶层命令要在 on_command 里被分发。"""
         self.assertIn('command.name == "gsreport"', self.src)
 
     def test_resolve_map_id_accepts_id_and_display_name(self):

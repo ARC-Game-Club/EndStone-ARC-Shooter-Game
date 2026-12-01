@@ -76,7 +76,6 @@ from endstone_arc_shooter_game.inventory import (
 from endstone_arc_shooter_game.language import LanguageManager
 from endstone_arc_shooter_game.nav.exporter import TickingAreaMapExporter
 from endstone_arc_shooter_game.nav.navmap import NavService
-from endstone_arc_shooter_game.nav.spawns import compute_ffa_spawn_pool_ex
 from endstone_arc_shooter_game import qq_report
 
 
@@ -242,19 +241,10 @@ class ARCShooterGamePlugin(Plugin):
                 # ⚠️ gs 家族**只能注册两段形式**：BDS 按 usages 建命令语法树，
                 #   多一段就是 "Syntax error: Unexpected ..."（"/gs bake harbor"
                 #   在 2026-11-03 就是这么挂的）。要带参数就用**顶层命令**：
-                #   /ffaspawn [map_id]、/gsreport [target] [mode]。
-                "/gs ffaspawn",
+                #   /gsreport [target] [mode]。
                 "/gs report",
             ],
             "permissions": ["arc_shooter_game.command.gs"],
-        },
-        # ⚠️ 必须注册成**顶层命令**（和 /addspawn、/connecttoserver 一样）：
-        #   "/gs ffaspawn 炼狱小镇" 这种三段形式在这个 BDS 上注册不出来，
-        #   on_command 里那段分支从来没被执行过。
-        "ffaspawn": {
-            "description": "重算个人死斗出生点池（导航重烘后 / 点位不满意时）",
-            "usages": ["/ffaspawn [map_id: str]"],
-            "permissions": ["arc_shooter_game.command.mapedit"],
         },
         "gsreport": {
             "description": "群消息开关：查状态 / 开 / 关（开局播报、终局战报）",
@@ -849,13 +839,6 @@ class ARCShooterGamePlugin(Plugin):
             return self._handle_quick_spawn_command(sender, command, args)
         if command.name == "setrange":
             return self._handle_setrange_command(sender, command, args)
-        if command.name == "ffaspawn":
-            # 顶层命令（带地图 id）：/ffaspawn 炼狱小镇
-            if not self._is_op(sender):
-                sender.send_message(self._t("CMD_NO_PERMISSION"))
-                return True
-            self._handle_ffaspawn_command(sender, args[0] if args else "")
-            return True
         if command.name == "gsreport":
             # 顶层命令（带参数）：/gsreport start on
             self._handle_report_command(sender, list(args))
@@ -902,15 +885,6 @@ class ARCShooterGamePlugin(Plugin):
             # /gs report [start|end|all] [on|off]：群消息（开局播报/终局战报）
             # 开关。控制台也能用。
             self._handle_report_command(sender, args[1:] if len(args) > 1 else [])
-            return True
-        if sub == "ffaspawn":
-            # /gs ffaspawn [map_id]：个人死斗出生点池强制重算（覆盖 a 池）
-            # 正常只在第一次给地图创建 ffa 模式时自动算一次；这条命令用于
-            # 重算（导航重烘后/点位不满意时）。
-            if not self._is_op(sender):
-                sender.send_message(self._t("CMD_NO_PERMISSION"))
-                return True
-            self._handle_ffaspawn_command(sender, args[1] if len(args) > 1 else "")
             return True
         if not isinstance(sender, Player):
             resolved = self._resolve_player_for_command_sender(sender)
@@ -3313,76 +3287,6 @@ class ARCShooterGamePlugin(Plugin):
                     return pick_spawn([spawn])
         return pick_spawn(spawns)
 
-    def _generate_ffa_spawn_pool(
-        self, map_id: str, *, force: bool
-    ) -> Tuple[bool, str]:
-        """个人死斗出生点池：导航网格最大连通域采样 → 存 a 池持久化复用。
-
-        首次创建 ffa 模式（force=True）或 /gs ffaspawn（force=True）时计算；
-        force=False 只在 a 池为空时补算。返回 (成功?, 描述)。
-        """
-        assert self.config_store is not None
-        map_cfg = self.config_store.maps.get(map_id)
-        if map_cfg is None:
-            return False, "map_missing"
-        mode_cfg = get_mode_config(map_cfg, "ffa")
-        if mode_cfg is None:
-            return False, "mode_missing"
-        a_spawns = ((mode_cfg.get("teams") or {}).get(TEAM_A) or {}).get("spawns") or []
-        if not force and a_spawns:
-            # 已有池：按"只算一次"的约定直接复用
-            return True, f"reuse:{len(a_spawns)}"
-        if self.nav is None:
-            return False, "nav_missing"
-        try:
-            nav = self.nav.ensure(map_id)
-        except Exception as exc:
-            return False, f"nav_fail:{exc}"
-        pool_size = self.config_store.ffa_spawn_pool_size()
-        min_spacing = self.config_store.ffa_spawn_min_spacing()
-        # 采样域参考：团队死斗（tdm）的复活点 —— 服主 2026-12-01 的口径
-        # "你应该看我那个团队死斗的复活点作为他的出生点连通域选择参考"。
-        # 炼狱小镇实测：那 6 个复活点全在 scc#4（城镇本体），而"最大强
-        # 连通域" scc#1 是那张巨大的白色羊毛底板 —— 旧口径采它，64 个死
-        # 斗出生点全部踩在底板上（服主说的"复活到地下"）。
-        anchors: List[Tuple[float, float, float]] = []
-        tdm_cfg = get_mode_config(map_cfg, "tdm")
-        if tdm_cfg:
-            for _team_id, _team in (tdm_cfg.get("teams") or {}).items():
-                for _sp in (_team or {}).get("spawns") or []:
-                    try:
-                        anchors.append((float(_sp["x"]), float(_sp["y"]),
-                                        float(_sp["z"])))
-                    except (KeyError, TypeError, ValueError):
-                        continue
-        spawns, spawn_mode = compute_ffa_spawn_pool_ex(
-            nav,
-            region_bounds(map_cfg),
-            min_spacing=min_spacing,
-            max_points=pool_size,
-            anchors=anchors,
-        )
-        if not spawns:
-            return False, "no_nodes"
-        count = len(spawns)
-        # 采样口径写进日志：强连通=互相可达（不会刷到屋顶平台）；弱连通=
-        # 老缓存没有强连通数据时的退路（2026-11-19）。
-        self._safe_log(
-            "info",
-            f"[ARCShooterGame] 个人死斗出生点池重算 {map_id}: {count} 点"
-            f"（口径 {spawn_mode}，参考锚点 {len(anchors)} 个团队死斗复活点）")
-
-        def updater(entry: Dict[str, Any]) -> None:
-            mode_entry = get_mode_config(entry, "ffa")
-            if mode_entry is None:
-                return
-            teams = mode_entry.setdefault("teams", {})
-            teams[TEAM_A] = {"name": "玩家", "spawns": spawns}
-
-        self.config_store.update_map(map_id, updater)
-        self._sync_lobbies_for_map(map_id)
-        return True, f"ok:{count}"
-
     def _resolve_map_id(self, raw: str) -> str:
         """把用户给的地图名解析成 map_id。
 
@@ -3407,42 +3311,6 @@ class ARCShooterGamePlugin(Plugin):
             if name and (text in name or name in text):
                 return mid
         return ""
-
-    def _handle_ffaspawn_command(self, sender: CommandSender, map_id: str) -> None:
-        """`/ffaspawn [map_id]`：强制重算个人死斗出生点池。
-
-        `/gs ffaspawn`（两段形式）走同一条路：不带地图 id 时按玩家所在的
-        地图算——那是服主在游戏里最常用的形态。
-        """
-        assert self.config_store is not None
-        map_id = str(map_id or "").strip()
-        if map_id:
-            resolved = self._resolve_map_id(map_id)
-            if not resolved:
-                sender.send_message(self._t("FFA_SPAWN_FAILED").format(
-                    map_id, "map_missing"))
-                return
-            map_id = resolved
-        else:
-            player = self._resolve_player_for_command_sender(sender)
-            if player is None:
-                sender.send_message(self._t("CMD_PLAYER_ONLY"))
-                return
-            x, y, z, _yaw, _pitch, dim = _player_location_tuple(player)
-            candidates = find_maps_at_point(self.config_store.maps, x, y, z, dim)
-            if not candidates:
-                sender.send_message(self._t("SPAWN_CMD_NOT_IN_REGION"))
-                return
-            map_id = str(candidates[0].get("id") or "")
-        ok, detail = self._generate_ffa_spawn_pool(map_id, force=True)
-        display = self._map_display_name(map_id)
-        if ok and detail.startswith(("ok:", "reuse:")):
-            count = detail.split(":", 1)[1]
-            sender.send_message(self._t("FFA_SPAWN_GENERATED").format(count, display))
-        elif detail.startswith("nav_fail:") or detail == "nav_missing":
-            sender.send_message(self._t("FFA_SPAWN_NEED_NAV").format(display, map_id))
-        else:
-            sender.send_message(self._t("FFA_SPAWN_FAILED").format(display, detail))
 
     def _end_match(self, lobby: Lobby, winner: Optional[str], *, timed_out: bool = False) -> None:
         # 终局战报要在最前面发：这函数最后会把大厅从 self.lobbies 里摘掉，
@@ -6102,18 +5970,13 @@ class ARCShooterGamePlugin(Plugin):
         self.config_store.update_map(map_id, updater)
         player.send_message(self._t("ADD_MODE_OK").format(self._mode_label(mode)))
         if mode == "ffa":
-            # 只在第一次创建死斗模式时计算出生点（最大连通域采样），
-            # 存进 shooter.db 后一直复用；之后可用 /gs ffaspawn 强制重算。
-            ok, detail = self._generate_ffa_spawn_pool(map_id, force=True)
+            # 出生点池**不自动生成**（2026-12-01 服主口径）：池子由离线工具
+            # 按「团队死斗复活点所在的强连通域（双向可达·互相能走到）」算好，
+            # 写进配置（shooter.db 的 map_spawns）；运行时游戏自己从池里挑
+            # （个人死斗仍按"半径内没有敌人"的梯度随机选）。
+            # 这里只提示池子还空着——不采样、不写库。
             display = self._map_display_name(map_id)
-            if ok and detail.startswith(("ok:", "reuse:")):
-                player.send_message(
-                    self._t("FFA_SPAWN_GENERATED").format(detail.split(":", 1)[1], display)
-                )
-            elif detail.startswith("nav_fail:") or detail == "nav_missing":
-                player.send_message(self._t("FFA_SPAWN_NEED_NAV").format(display, map_id))
-            else:
-                player.send_message(self._t("FFA_SPAWN_FAILED").format(display, detail))
+            player.send_message(self._t("FFA_SPAWN_POOL_MISSING").format(display))
         self._show_mode_edit(player, map_id, mode)
 
     def _show_add_mode_form(self, player: Player, map_id: str) -> None:
