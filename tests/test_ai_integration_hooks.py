@@ -110,8 +110,21 @@ class _PluginManager:
 
 
 class _Server:
-    def __init__(self, afp):
+    def __init__(self, afp, names=()):
         self.plugin_manager = _PluginManager(afp)
+        # 假人判据是 xuid 为空（见 _is_bot_player）。这里给一份在线名单，
+        # 让"这局谁负责开口"能真的认出假人来。
+        self.online_players = [_Player(n) for n in names]
+
+
+class _FakeConfigStore:
+    """只提供被测方法要读的那一个设置：赛后发言频率（每 N 局放一人）。"""
+
+    def __init__(self, every=1):
+        self._every = every
+
+    def settlement_talk_every_matches(self):
+        return self._every
 
 
 class _FakeLobby:
@@ -144,12 +157,15 @@ class _FakeLobby:
         return list(self._rows)
 
 
-def _make_plugin(afp=None):
+def _make_plugin(afp=None, every=1, names=()):
     """只挂被测方法要用的字段（跳过 __init__ 的文件存储）。"""
     plug = object.__new__(ARCShooterGamePlugin)
     plug.logger = _Logger()
     plug._lobby_event_seq = 0
-    plug.server = _Server(afp) if afp is not None else _Server(None)
+    plug.server = _Server(afp, names) if afp is not None else _Server(None, names)
+    # 赛后发言配额：默认每局都放（every=1），配额行为另有专门的测试类。
+    plug.config_store = _FakeConfigStore(every)
+    plug._settlement_match_seq = 0
     return plug
 
 
@@ -204,11 +220,19 @@ class MatchSettlementHookTests(unittest.TestCase):
             self.assertTrue(settlement, f"{name} 的结算事件没带 settlement=True")
             self.assertIn("比赛结束", text)
 
-    def test_every_participant_gets_the_event(self):
+    def test_only_one_participant_gets_the_event(self):
+        """⚠️ 回归护栏：一局只放**一个人**开口。
+
+        服主 2026-12-03："基本上每 5 盘有一个人说一次话就可以了"。
+        以前是每个参与者都收到结算事件，于是一局打完常常两三个人同时
+        开口（2026-12-03 枪战服实测 149 局、50 条发言、32 个发言簇）。
+        """
         afp = _FakeAfp()
         plug = _make_plugin(afp)
         plug._notify_match_settlement(_FakeLobby(names=("bot1", "bot2")), None, 1, 2)
-        self.assertEqual([c[0] for c in afp.event_calls], ["bot1", "bot2"])
+        self.assertEqual(len(afp.event_calls), 1,
+                         "一局只能有一个人开口，不能整屋一起说")
+        self.assertIn(afp.event_calls[0][0], ("bot1", "bot2"))
 
     def test_result_text_mentions_winner(self):
         afp = _FakeAfp()
@@ -237,14 +261,18 @@ class MatchSettlementHookTests(unittest.TestCase):
             self.assertNotIn("蓝队", text)
 
     def test_settlement_text_is_per_player_perspective(self):
-        """同一局的 A 队和 B 队拿到的文案不同，且自己的分数在前。"""
+        """同一局的 A 队和 B 队拿到的文案不同，且自己的分数在前。
+
+        注意：现在一局只通知**一个人**，所以文案按视角分别验证
+        （直接问 _settlement_text），不再依赖"两个人都收到事件"。
+        """
         afp = _FakeAfp()
         plug = _make_plugin(afp)
-        plug._notify_match_settlement(
-            _FakeLobby(names=("bot1", "bot2"),
-                       teams={"bot1": "a", "bot2": "b"}),
-            "a", 10, 4)
-        texts = {name: text for name, text, _settlement in afp.event_calls}
+        lobby = _FakeLobby(names=("bot1", "bot2"),
+                           teams={"bot1": "a", "bot2": "b"})
+        rows = lobby.result_rows()
+        texts = {row.name: plug._settlement_text(lobby, row, "a", 10, 4)
+                 for row in rows}
         self.assertIn("我们赢了", texts["bot1"])          # A 队赢了
         self.assertIn("对面赢了", texts["bot2"])          # B 队输了
         self.assertIn("我们 10 比 4 对面", texts["bot1"])
@@ -278,12 +306,82 @@ class MatchSettlementHookTests(unittest.TestCase):
         rows = lobby.result_rows()
         rows[0].kills = 12
         plug._notify_match_settlement(lobby, "bot1", 12, 0)
-        self.assertEqual(len(afp.event_calls), 2)
+        self.assertEqual(len(afp.event_calls), 1, "一局只放一个人开口")
         for _name, text, settlement in afp.event_calls:
             self.assertTrue(settlement)
             self.assertIn("bot1", text)
             self.assertIn("12", text)
             self.assertIn("个人死斗", text)
+
+
+class SettlementQuotaTests(unittest.TestCase):
+    """赛后发言的降频配额（服主 2026-12-03）。
+
+    "基本上每 5 盘有一个人说一次话就可以了"——拆成两条硬规则：
+
+    1. **每 N 局才放一次**：SETTLEMENT_TALK_EVERY_MATCHES，默认 5。
+       配额必须按对局算，只有枪战插件知道第几局打完了。
+    2. **一局只放一个人**：以前每个参与者都收到事件，一局打完常常
+       两三个人同时开口。
+    """
+
+    def test_only_every_nth_match_gets_a_speaker(self):
+        afp = _FakeAfp()
+        plug = _make_plugin(afp, every=5)
+        for i in range(5):
+            plug._notify_match_settlement(
+                _FakeLobby(names=("bot1", "bot2")), None, 1, 2)
+            if i < 4:
+                self.assertEqual(len(afp.event_calls), 0,
+                                 f"第 {i + 1} 局不该有人开口（配额是每 5 局一次）")
+        self.assertEqual(len(afp.event_calls), 1,
+                         "第 5 局该放一个人开口")
+
+    def test_quota_counter_keeps_going_across_matches(self):
+        """配额是按对局连续数的，不是"每 5 次调用"这种滑窗。"""
+        afp = _FakeAfp()
+        plug = _make_plugin(afp, every=5)
+        for _ in range(9):
+            plug._notify_match_settlement(_FakeLobby(names=("bot1",)), None, 1, 1)
+        self.assertEqual(len(afp.event_calls), 1,
+                         "9 局只该在第 5 局放一次")
+        plug._notify_match_settlement(_FakeLobby(names=("bot1",)), None, 1, 1)
+        self.assertEqual(len(afp.event_calls), 2,
+                         "第 10 局该再放一次")
+
+    def test_zero_disables_settlement_talk(self):
+        afp = _FakeAfp()
+        plug = _make_plugin(afp, every=0)
+        for _ in range(10):
+            plug._notify_match_settlement(
+                _FakeLobby(names=("bot1", "bot2")), None, 1, 2)
+        self.assertEqual(afp.event_calls, [], "0 = 赛后发言整个关掉")
+
+    def test_speaker_is_a_bot_not_a_human(self):
+        """开口的必须是假人——真人不归假人插件管，事件发过去也没人接。"""
+        afp = _FakeAfp()
+        plug = _make_plugin(afp, every=1)
+        plug.server.online_players = [_Player("bot1"),
+                                      _Player("human1", xuid="2535")]
+        plug._notify_match_settlement(
+            _FakeLobby(names=("bot1", "human1")), None, 1, 2)
+        self.assertEqual(len(afp.event_calls), 1)
+        self.assertEqual(afp.event_calls[0][0], "bot1",
+                         "不能让真人当发言人")
+
+    def test_falls_back_to_a_participant_when_bots_are_unrecognizable(self):
+        """判不出假人时退化成"参与者里随机一个"。
+
+        真人接了这个事件也没用——假人插件那边找不到对应 agent，直接返回
+        ok=False，不会有任何人开口。这么退是为了"假人名单查不出来"时
+        也不至于彻底哑掉（随机挑中的那半个概率是假人）。
+        """
+        afp = _FakeAfp()
+        plug = _make_plugin(afp, every=1)
+        plug.server.online_players = [_Player("human1", xuid="2535")]
+        plug._notify_match_settlement(
+            _FakeLobby(names=("human1",)), None, 1, 2)
+        self.assertEqual(len(afp.event_calls), 1)
 
 
 class HookWiringTests(unittest.TestCase):

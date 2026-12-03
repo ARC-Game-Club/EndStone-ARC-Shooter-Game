@@ -347,6 +347,9 @@ class ARCShooterGamePlugin(Plugin):
         # 任务本体 20s 一拍，60s 节流在 _bot_balance_tick 里做——
         # BOT_BALANCE_INTERVAL_SECONDS 改配置即时生效，不用重启。
         self._bot_balance_at: float = 0.0
+        # 打完的对局总数。赛后发言的配额按**对局**算（每 N 局放一个人
+        # 开口），只有这里知道第几局打完了。
+        self._settlement_match_seq: int = 0
 
     def _safe_log(self, level: str, message: str) -> None:
         if hasattr(self, "logger") and self.logger is not None:
@@ -3413,6 +3416,57 @@ class ARCShooterGamePlugin(Plugin):
             return f"枪战比赛结束：我们 {mine} 比 {theirs} 对面，我们赢了。"
         return f"枪战比赛结束：我们 {mine} 比 {theirs} 对面，对面赢了。"
 
+    def _settlement_talk_every(self) -> int:
+        """每 N 局才放 1 个假人赛后开口（0 = 关闭）。
+
+        配置项 SETTLEMENT_TALK_EVERY_MATCHES，默认 5（服主 2026-12-03：
+        "基本上每 5 盘有一个人说一次话就可以了"）。
+        """
+        store = getattr(self, "config_store", None)
+        if store is None:
+            return 5
+        try:
+            return max(0, int(store.settlement_talk_every_matches()))
+        except Exception:
+            return 5
+
+    def _settlement_speaker(self, lobby: Lobby) -> Optional[Any]:
+        """挑出"这局负责开口"的那一个假人。
+
+        为什么只挑一个：以前是**每个参与者**都收到结算事件，于是每局
+        打完常常两三个人同时开口（2026-12-03 枪战服实测 149 局里有
+        32 个发言簇、50 条发言，其中好几簇是 3 个人同时说）。
+        服主要求："基本上每 5 盘有一个人说一次话就可以了"——一个人、
+        一句话，别刷屏。
+
+        判据是 xuid 为空（= 假人，见 `_is_bot_player`）。判不出来时
+        退化成在全部参与者里随机挑一个：真人不归假人插件管，事件到了
+        那边也会被忽略（`api_environment_event` 找不到 agent 就返回
+        ok=False），不会出事。
+        """
+        try:
+            rows = list(lobby.result_rows())
+        except Exception:
+            return None
+        if not rows:
+            return None
+        bots = []
+        for ps in rows:
+            name = str(getattr(ps, "name", "") or "")
+            if not name:
+                continue
+            try:
+                is_bot = bool(self._is_bot_player(name))
+            except Exception:
+                is_bot = False
+            if is_bot:
+                bots.append(ps)
+        pool = bots or rows
+        try:
+            return random.choice(pool)
+        except Exception:
+            return pool[0]
+
     def _notify_match_settlement(self, lobby: Lobby, winner: Optional[str],
                                   score_a: int, score_b: int) -> None:
         """一局结束 → 告诉假人"打完了"，让它们在赛后说一句。
@@ -3423,28 +3477,43 @@ class ARCShooterGamePlugin(Plugin):
         拒收（`mode == "gun_game" and not settlement` 直接 return False），
         不传这个开关，赛后就一声不吭。
 
-        假人插件自带 300 秒限频，一局打完不会刷屏；非假人玩家调过去
-        会返回 ok=False，无副作用。
+        ⚠️ 两道闸门（服主 2026-12-03 要求降频）：
+         1. **每 N 局才放一次**（SETTLEMENT_TALK_EVERY_MATCHES，默认 5）：
+            配额必须按对局算，只有枪战插件知道第几局打完了——假人插件
+            那边的 15 秒轮询兜底已经删掉，否则会绕开这个配额。
+        2. **一局只放一个人**：以前每个参与者都收到事件，于是一局打完
+            常常两三个人同时开口。
         """
         try:
+            every = self._settlement_talk_every()
+            self._settlement_match_seq = int(
+                getattr(self, "_settlement_match_seq", 0)) + 1
+            if every <= 0:
+                return                      # 赛后发言整个关掉
+            if self._settlement_match_seq % every != 0:
+                return                      # 这一局不放人开口
+            ps = self._settlement_speaker(lobby)
+            if ps is None:
+                return
+            name = str(getattr(ps, "name", "") or "")
+            if not name:
+                return
+            text = self._settlement_text(lobby, ps, winner, score_a, score_b)
             pm = getattr(self.server, "plugin_manager", None)
             afp = pm.get_plugin("arc_fake_player") if pm else None
             notify = getattr(afp, "api_environment_event", None)
             if not callable(notify):
                 return
-            for ps in lobby.result_rows():
-                name = ps.name
-                text = self._settlement_text(lobby, ps, winner, score_a, score_b)
+            try:
+                notify(name, text, True)
+            except TypeError:
+                # 旧版假人插件的 api_environment_event 不认第三个参数
                 try:
-                    notify(name, text, True)
-                except TypeError:
-                    # 旧版假人插件的 api_environment_event 不认第三个参数
-                    try:
-                        notify(name, text)
-                    except Exception:
-                        continue
+                    notify(name, text)
                 except Exception:
-                    continue
+                    pass
+            except Exception:
+                pass
         except Exception as exc:
             self._safe_log("debug", f"notify_match_settlement: {exc}")
 

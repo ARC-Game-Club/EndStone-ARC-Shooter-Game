@@ -127,6 +127,13 @@ DEFAULT_SETTINGS = {
     "BOT_ONLINE_PER_LOBBY": "2",
     # 在线假人数绝对上限（另受可玩地图数 ×2 封顶）。
     "BOT_ONLINE_MAX": "10",
+    # === 2026-12-03 赛后发言降频（服主要求）===
+    # 一局结束后让假人随口说一句的频率：**每 N 局才放 1 个假人开口**。
+    # 以前是每个参与者都收到结算事件，于是一局打完常常两三个人同时开口
+    # （2026-12-03 枪战服实测：149 局、50 条发言、32 个发言簇）。
+    # 服主要求："基本上每 5 盘有一个人说一次话就可以了"。
+    # 0 = 完全关闭赛后发言；1 = 每局都放（但仍然只放一个人）。
+    "SETTLEMENT_TALK_EVERY_MATCHES": "5",
 }
 
 DEFAULT_MAPS = {
@@ -1569,6 +1576,14 @@ class ConfigStore:
     def bot_online_max(self) -> int:
         """假人在线数绝对上限。"""
         return max(1, self.settings.GetSettingInt("BOT_ONLINE_MAX", 10))
+
+    def settlement_talk_every_matches(self) -> int:
+        """赛后发言频率：每 N 局才放 1 个假人开口（0 = 关闭）。
+
+        服主 2026-12-03："基本上每 5 盘有一个人说一次话就可以了"。
+        配额必须**按对局**算，所以只有这里（枪战插件）知道第几局打完了。
+        """
+        return max(0, self.settings.GetSettingInt("SETTLEMENT_TALK_EVERY_MATCHES", 5))
 
     def match_time(self) -> int:
         """全局默认比赛秒数（仅作兜底；实际以各地图模式的 match_time_minutes 为准）。"""
